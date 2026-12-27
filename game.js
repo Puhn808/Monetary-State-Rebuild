@@ -756,7 +756,7 @@ async function startSimulation(isLoad) {
 
         if (barFill) barFill.style.width = "40%";
 
-        world;
+        let world;
         try {
             [world, gameState.territories] = await Promise.all([
                 d3.json("https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson"),
@@ -769,25 +769,27 @@ async function startSimulation(isLoad) {
             return;
         }
 
-        g = svg.append("g");
-        zoom = d3.zoom().scaleExtent([1, 15]).on("zoom", e => g.attr("transform", e.transform));
-        svg.call(zoom);
-        projection = d3.geoMercator()
-            .scale(window.innerWidth / 6.5)
-            .translate([window.innerWidth / 2, window.innerHeight * 0.5]);
-        path = d3.geoPath().projection(projection);
+        if (!isLoad)                              assignRealGDP();
+        else if (gameState.saveData?.territoriesGDP) restoreTerritoriesGDP(gameState.saveData.territoriesGDP);
+        else                                      assignRealGDP();
 
-        if (barFill) barFill.style.width = "40%";
+        buildGdpRanking();
+        if (barFill) barFill.style.width = "70%";
 
-        const world = await d3.json("https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson");
-        const resp  = await fetch('https://restcountries.com/v3.1/all?fields=name,latlng,cca2,population');
-        gameState.territories = await resp.json();
+        // Land paths
+        g.selectAll("path").data(world.features).enter().append("path")
+            .attr("d", path)
+            .attr("class", d => d.properties.name === "Antarctica" ? "land antarctica" : "land")
+            .on("click", (e, d) => {
+                if (d.properties.name === "Antarctica") { e.stopPropagation(); return; }
+                const nameMap = { "USA": "United States", "United States of America": "United States" };
                 const searchName = nameMap[d.properties.name] || d.properties.name;
                 const c = gameState.territories.find(t => t.name.common === searchName || t.name.official === searchName);
                 if (c) {
                     if (gameState.inGame) showCountryInfo(c);
                     else selectLocation(c);
                 }
+            });
 
         // Territory pins
         g.selectAll("circle")
