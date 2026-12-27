@@ -707,6 +707,30 @@ setInterval(() => { if (gameState.inGame && !gameState.isPaused) updateNewsTicke
 const sortedList = Object.keys(realWorldData).sort((a, b) => realWorldData[b] - realWorldData[a]);
 let g, projection, path, svg, zoom;
 
+// ============================================================
+// COUNTRY DATA (restcountries.com v3.1 was shut down)
+// ============================================================
+async function fetchJson(url) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`Request failed (${res.status}): ${url}`);
+    return res.json();
+}
+
+async function loadTerritories() {
+    const [countries, popData] = await Promise.all([
+        fetchJson("https://cdn.jsdelivr.net/npm/world-countries@5.1.0/countries.json"),
+        fetchJson("https://api.worldbank.org/v2/country/all/indicator/SP.POP.TOTL?format=json&per_page=400&mrnev=1")
+    ]);
+
+    // World Bank "country.id" is the 2-letter country code
+    const population = new Map(popData[1].map(r => [r.country.id, r.value]));
+    population.set("TW", 23300000); // Taiwan is not in World Bank data
+
+    return countries
+        .map(c => ({ name: c.name, latlng: c.latlng, cca2: c.cca2, population: population.get(c.cca2) || 0 }))
+        .filter(c => c.population > 0);
+}
+
 async function startSimulation(isLoad) {
     console.log("startSimulation:", isLoad);
     gameState.inGame = false;
@@ -732,31 +756,38 @@ async function startSimulation(isLoad) {
 
         if (barFill) barFill.style.width = "40%";
 
+        world;
+        try {
+            [world, gameState.territories] = await Promise.all([
+                d3.json("https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson"),
+                loadTerritories()
+            ]);
+        } catch (error) {
+            console.error("Loading failed:", error);
+            alert("Could not load world data. Check your internet connection and try again.\n\n" + error.message);
+            location.reload();
+            return;
+        }
+
+        g = svg.append("g");
+        zoom = d3.zoom().scaleExtent([1, 15]).on("zoom", e => g.attr("transform", e.transform));
+        svg.call(zoom);
+        projection = d3.geoMercator()
+            .scale(window.innerWidth / 6.5)
+            .translate([window.innerWidth / 2, window.innerHeight * 0.5]);
+        path = d3.geoPath().projection(projection);
+
+        if (barFill) barFill.style.width = "40%";
+
         const world = await d3.json("https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson");
         const resp  = await fetch('https://restcountries.com/v3.1/all?fields=name,latlng,cca2,population');
         gameState.territories = await resp.json();
-
-        if (!isLoad)                              assignRealGDP();
-        else if (gameState.saveData?.territoriesGDP) restoreTerritoriesGDP(gameState.saveData.territoriesGDP);
-        else                                      assignRealGDP();
-
-        buildGdpRanking();
-        if (barFill) barFill.style.width = "70%";
-
-        // Land paths
-        g.selectAll("path").data(world.features).enter().append("path")
-            .attr("d", path)
-            .attr("class", d => d.properties.name === "Antarctica" ? "land antarctica" : "land")
-            .on("click", (e, d) => {
-                if (d.properties.name === "Antarctica") { e.stopPropagation(); return; }
-                const nameMap = { "USA": "United States", "United States of America": "United States" };
                 const searchName = nameMap[d.properties.name] || d.properties.name;
                 const c = gameState.territories.find(t => t.name.common === searchName || t.name.official === searchName);
                 if (c) {
                     if (gameState.inGame) showCountryInfo(c);
                     else selectLocation(c);
                 }
-            });
 
         // Territory pins
         g.selectAll("circle")
